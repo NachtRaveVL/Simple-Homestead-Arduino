@@ -228,7 +228,8 @@ public:
     // Guaranteed to be called with final finished activation.
     void setUpdateSlot(const Slot<TerraActuatorAttachment *> &updateSlot);
     inline void setUpdateFunction(void (*updateFunctionPtr)(TerraActuatorAttachment *)) { setUpdateSlot(FunctionSlot<TerraActuatorAttachment *>(updateFunctionPtr)); }
-    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(TerraActivationHandle *), U *updateClassInst = nullptr) { setUpdateSlot(MethodSlot<U,TerraActuatorAttachment *>(updateClassInst ? updateClassInst : reinterpret_cast<U *>(_parent), updateMethodPtr)); }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(TerraActuatorAttachment *), U *updateClassInst) { if (updateClassInst) { setUpdateSlot(MethodSlot<U,TerraActuatorAttachment *>(updateClassInst, updateMethodPtr)); } }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(TerraActuatorAttachment *)) { setUpdateMethod(updateMethodPtr, static_cast<U *>(_parent)); }
     const Slot<TerraActuatorAttachment *> *getUpdateSlot() const { return _updateSlot; }
 
     inline const TerraActivationHandle &getActivationHandle() const { return _actHandle; }
