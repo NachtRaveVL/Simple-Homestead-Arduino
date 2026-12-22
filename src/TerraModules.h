@@ -46,7 +46,7 @@ class TerraObjectRegistration {
 public:
     // Adds object to system, returning success.
     bool registerObject(SharedPtr<TerraObject> object);
-    // Removes object from system, returning success.
+    // Removes object from system, stopping active actuator output and cancelling its activations, returning success.
     bool unregisterObject(SharedPtr<TerraObject> object);
 
     // Searches for object by identity key.

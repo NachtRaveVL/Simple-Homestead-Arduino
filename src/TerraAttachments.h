@@ -57,8 +57,9 @@ public:
 
     inline bool operator==(const TerraIdentity &rhs) const { return _key == rhs.key; }
     inline bool operator==(const char *rhs) const { return _key == stringHash(rhs); }
-    template<class U> inline bool operator==(const SharedPtr<U> &rhs) const { return _key == (rhs ? rhs->getKey() : tkey_none); }
-    inline bool operator==(const TerraObjInterface *rhs) const { return _key == (rhs ? rhs->getKey() : tkey_none); }
+    // Resolved references distinguish hardware replacements with the same logical key.
+    template<class U> inline bool operator==(const SharedPtr<U> &rhs) const { return _key == (rhs ? rhs->getKey() : tkey_none) && (!_obj || _obj.get() == rhs.get()); }
+    inline bool operator==(const TerraObjInterface *rhs) const { return _key == (rhs ? rhs->getKey() : tkey_none) && (!_obj || _obj.get() == rhs); }
     inline bool operator==(nullptr_t) const { return _key == tkey_none; }
 
 protected:

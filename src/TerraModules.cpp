@@ -123,7 +123,14 @@ bool TerraObjectRegistration::unregisterObject(SharedPtr<TerraObject> object)
     if (!object) { return false; }
 
     auto iter = _objects.find(object->getKey());
-    if (iter != _objects.end()) {
+    if (iter != _objects.end() && iter->second == object) {
+        if (object->isActuatorType()) {
+            static_pointer_cast<TerraActuator>(object)->cancelActivations();
+            // A deactivation listener may have removed the object already.
+            iter = _objects.find(object->getKey());
+            if (iter == _objects.end() || iter->second != object) { return true; }
+        }
+
         _objects.erase(iter);
 
         if (object->isActuatorType() || object->isReservoirType()) {
