@@ -1,9 +1,143 @@
 #include "Terraduino.h"
 #include <cassert>
+#include <cmath>
 #include <iostream>
+
+
+// A manually advanced 32-bit Arduino clock makes boundary cases exact and repeatable.
+static void testActivationAccounting()
+{
+    hostSetMillis(500);
+    Terraduino controller;
+    controller.init();
+    auto actuator = controller.addValveRelay(5, false);
+    assert(actuator);
+    actuator->setEnableMode(Terra_EnableMode_InOrder);
+    TerraActivationHandle handle = actuator->enableActuator(Terra_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
+    actuator->update();
+    assert(handle.isActive());
+    hostAdvanceMillis(100);
+    actuator->update();
+    assert(handle.getTimeActive() == 100);
+    hostAdvanceMillis(50);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    handle.unset();
+    actuator->update();
+    hostAdvanceMillis(300);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    assert(!actuator->isEnabled());
+
+    hostSetMillis(UINT32_MAX - 49);
+    TerraActivationHandle timed = actuator->enableActuator(Terra_DirectionMode_Forward, 1.0f, 100, true);
+    actuator->update();
+    hostAdvanceMillis(80); // rollover
+    actuator->update();
+    assert(timed.getTimeLeft() == 20);
+    hostAdvanceMillis(20); // exact expiry
+    actuator->update();
+    assert(timed.isDone() && !timed.isActive());
+    assert(timed.getTimeActive() == 100);
+    assert(!actuator->isEnabled());
+    hostUseRealMillis();
+}
+
+static void testPumpLifecycle()
+{
+    hostSetMillis(500);
+    Terraduino controller;
+    controller.init();
+    auto source = controller.addWaterReservoir(100.0f);
+    auto destination = controller.addWaterReservoir(100.0f);
+    auto pump = controller.addPumpRelay(6, false);
+    assert(source && destination && pump);
+    source->setVolumeUnits(Terra_UnitsType_LiqVolume_Liters);
+    destination->setVolumeUnits(Terra_UnitsType_LiqVolume_Liters);
+    pump->setFlowRateUnits(Terra_UnitsType_LiqFlowRate_LitersPerMin);
+    pump->setContinuousFlowRate(TerraSingleMeasurement(60.0f, Terra_UnitsType_LiqFlowRate_LitersPerMin));
+    pump->setSourceReservoir(source);
+    pump->setDestinationReservoir(destination);
+    pump->setEnableMode(Terra_EnableMode_Lowest);
+    source->getWaterVolumeSensorAttachment().setMeasurement(50.0f, Terra_UnitsType_LiqVolume_Liters);
+    destination->getWaterVolumeSensorAttachment().setMeasurement(10.0f, Terra_UnitsType_LiqVolume_Liters);
+    auto checkVolume = [&](float transferred) {
+        float src = source->getWaterVolumeSensorAttachment().getMeasurementValue();
+        float dst = destination->getWaterVolumeSensorAttachment().getMeasurementValue();
+        assert(std::isfinite(src) && std::isfinite(dst));
+        assert(std::fabs(src - (50.0f - transferred)) < 0.001f);
+        assert(std::fabs(dst - (10.0f + transferred)) < 0.001f);
+    };
+    auto start = [&]() { return pump->enableActuator(Terra_DirectionMode_Forward, 1.0f, (millis_t)-1, true); };
+    auto handle = start();
+    pump->update();
+    assert(pump->isEnabled());
+    hostAdvanceMillis(300);
+    pump->update();
+    handle.unset();
+    pump->update();
+    assert(!pump->isEnabled());
+    checkVolume(0.300f);
+    hostAdvanceMillis(600);
+    pump->update();
+    checkVolume(0.300f);
+
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(20);
+    // A zero-intensity request wins arbitration while the original handle remains.
+    auto stop = pump->enableActuator(Terra_DirectionMode_Stop, 0.0f, (millis_t)-1, true);
+    pump->update();
+    assert(!pump->isEnabled() && !stop.isActive());
+    checkVolume(0.320f);
+    hostAdvanceMillis(500);
+    pump->update();
+    checkVolume(0.320f);
+    stop.unset();
+    pump->update();
+    assert(pump->isEnabled());
+    hostAdvanceMillis(10);
+    handle.unset();
+    pump->update();
+    checkVolume(0.330f);
+
+    // Start before the 32-bit wrap, stop after it.
+    hostSetMillis(UINT32_MAX - 99);
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(100); // exact zero
+    pump->update();
+    hostAdvanceMillis(30);
+    handle.unset();
+    pump->update();
+    checkVolume(0.460f);
+
+    // Start at timestamp zero and stop within the normal sampling interval.
+    hostSetMillis(0);
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(20);
+    handle.unset();
+    pump->update();
+    checkVolume(0.480f);
+
+    pump->setContinuousFlowRate(TerraSingleMeasurement(0.0f, Terra_UnitsType_LiqFlowRate_LitersPerMin));
+    handle = start();
+    pump->update();
+    hostAdvanceMillis(300);
+    handle.unset();
+    pump->update();
+    hostAdvanceMillis(300);
+    pump->update();
+    checkVolume(0.480f);
+    hostUseRealMillis();
+}
 
 int main()
 {
+    testActivationAccounting();
+    testPumpLifecycle();
+
     Terraduino controller;
     controller.init();
 
