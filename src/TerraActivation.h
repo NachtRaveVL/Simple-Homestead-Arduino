@@ -64,7 +64,7 @@ struct TerraActivationHandle {
 
     void unset();
     void elapseBy(millis_t delta);
-    inline void elapseTo(millis_t time = millis()) { if (checkTime) { elapseBy(time - checkTime); } }
+    inline void elapseTo(millis_t time = nzMillis()) { if (checkTime) { elapseBy(time - checkTime); } }
 
     inline bool isActive() const { return actuator && checkTime; }
     inline bool isValid() const { return activation.isValid(); }
@@ -72,7 +72,7 @@ struct TerraActivationHandle {
     inline bool isUntimed() const { return activation.isUntimed(); }
     inline bool isForced() const { return activation.isForced(); }
     inline millis_t getTimeLeft() const { return activation.duration; }
-    inline millis_t getTimeActive(millis_t time = millis()) const { return isActive() ? (time - checkTime) + elapsed : elapsed; }
+    inline millis_t getTimeActive(millis_t time = nzMillis()) const { return isActive() ? (time - checkTime) + elapsed : elapsed; }
     inline float getDriveIntensity() const { return activation.getDriveIntensity(); }
 };
 

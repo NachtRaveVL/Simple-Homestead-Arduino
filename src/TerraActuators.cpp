@@ -186,6 +186,11 @@ void TerraActuator::update()
         }
 
         _enableActuator(drivingIntensity);
+        if (!_enabled) {
+            for (auto handleIter = _handles.begin(); handleIter != _handles.end(); ++handleIter) {
+                (*handleIter)->checkTime = 0;
+            }
+        }
     }
     _needsUpdate = false;
 }
@@ -350,10 +355,11 @@ void TerraRelayActuator::_enableActuator(float intensity)
             _enabled = true;
             _outputPin.activate();
         } else {
+            _enabled = false;
             _outputPin.deactivate();
         }
 
-        if (!wasEnabled) { handleActivation(); }
+        if (wasEnabled != _enabled) { handleActivation(); }
     }
 }
 
@@ -400,8 +406,8 @@ void TerraRelayPumpActuator::update()
     _destReservoir.resolve();
     _flowRate.updateIfNeeded(true);
 
-    millis_t time = nzMillis();
-    if (_pumpTimeStart && _pumpTimeAccum < time) {
+    millis_t time = millis();
+    if (_enabled && time != _pumpTimeAccum) {
         handlePumpTime(time);
     }
 }
@@ -530,14 +536,13 @@ void TerraRelayPumpActuator::saveToData(TerraData *dataOut)
 
 void TerraRelayPumpActuator::handleActivation()
 {
-    millis_t time = nzMillis();
-    TerraActuator::handleActivation();
+    millis_t time = millis();
 
     if (_enabled) {
         _pumpVolumeAccum = 0.0f;
         _pumpTimeStart = _pumpTimeAccum = time;
-    } else if (_pumpTimeStart) {
-        if (_pumpTimeAccum < time) { handlePumpTime(time); }
+    } else {
+        if (_pumpTimeAccum != time) { handlePumpTime(time); }
         _pumpTimeAccum = 0;
 
         if (getLogger()) {
@@ -551,6 +556,8 @@ void TerraRelayPumpActuator::handleActivation()
 
         _pumpTimeStart = 0;
     }
+
+    TerraActuator::handleActivation();
 }
 
 void TerraRelayPumpActuator::handlePumpTime(millis_t time)
@@ -659,6 +666,7 @@ void TerraVariableActuator::_disableActuator()
 
     if (_outputPin.isValid()) {
         _enabled = false;
+        _intensity = 0.0f;
         _outputPin.analogWrite(0.0f);
 
         if (wasEnabled) { handleActivation(); }
