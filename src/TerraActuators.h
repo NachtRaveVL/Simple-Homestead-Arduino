@@ -106,10 +106,11 @@ protected:
     Terra_EnableMode _enableMode;                           // Activation enablement mode
     Vector<TerraActivationHandle *> _handles;               // Active handles
     TerraSingleMeasurement _contPowerUsage;                 // Continuous power draw
+    // Keep the activation signal alive while parent attachments detach.
+    Signal<TerraActuator *, TERRA_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
     TerraAttachment _parentRail;                            // Parent power rail attachment
     TerraAttachment _parentReservoir;                       // Parent reservoir attachment
     const TerraCalibrationData *_calibrationData;           // Calibration data
-    Signal<TerraActuator *, TERRA_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
 
     virtual TerraData *allocateData() const override;
     virtual void saveToData(TerraData *dataOut) override;

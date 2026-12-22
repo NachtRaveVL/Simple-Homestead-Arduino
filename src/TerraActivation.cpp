@@ -35,6 +35,14 @@ TerraActivationHandle &TerraActivationHandle::operator=(SharedPtr<TerraActuator>
     return *this;
 }
 
+TerraActivationHandle &TerraActivationHandle::operator=(const TerraActivation &activationIn)
+{
+    if (isActive()) { elapseTo(); }
+    activation = activationIn;
+    if (actuator) { actuator->setNeedsUpdate(); }
+    return *this;
+}
+
 void TerraActivationHandle::unset()
 {
     if (isActive()) { elapseTo(); }

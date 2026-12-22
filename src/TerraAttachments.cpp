@@ -62,7 +62,9 @@ SharedPtr<TerraObjInterface> TerraDLinkObject::resolveObject()
 {
     if (_obj || !isSet()) { return _obj; }
     if (Terraduino::_activeInstance) {
-        _obj = static_pointer_cast<TerraObjInterface>(Terraduino::_activeInstance->_objects[_key]);
+        auto &objects = Terraduino::_activeInstance->_objects;
+        auto found = objects.find(_key);
+        if (found != objects.end()) { _obj = static_pointer_cast<TerraObjInterface>(found->second); }
     }
     if (_obj && _keyStr) {
         free((void *)_keyStr); _keyStr = nullptr;
@@ -225,28 +227,35 @@ void TerraActuatorAttachment::setUpdateSlot(const Slot<TerraActuatorAttachment *
 
 void TerraActuatorAttachment::applySetup()
 {
-    if (_actSetup.isValid()) {
-        if (isFPEqual(_rateMultiplier, 1.0f)) {
-            _actHandle.activation = _actSetup;
-        } else {
-            _actHandle.activation.direction = _actSetup.direction;
-            _actHandle.activation.flags = _actSetup.flags;
-
-            if (resolve() && get()->isAnyBinaryClass()) { // Duration based change for rate multiplier
-                _actHandle.activation.intensity = _actSetup.intensity;
-                if (!_actHandle.isUntimed()) {
-                    _actHandle.activation.duration = _actSetup.duration * _rateMultiplier;
-                } else { // cannot directly use rate multiplier
-                    _actHandle.activation.duration = _actSetup.duration;
-                }
-            } else { // Intensity based change for rate multiplier
-                _actHandle.activation.intensity = _actSetup.intensity * _rateMultiplier;
-                _actHandle.activation.duration = _actSetup.duration;
+    if (!_actSetup.isValid()) { return; }
+    auto activation = _actSetup;
+    if (isFPEqual(_rateMultiplier, 0.0f)) {
+        activation.duration = 0;
+        activation.intensity = 0.0f;
+    } else if (!isFPEqual(_rateMultiplier, 1.0f)) {
+        if (resolve() && get()->isAnyBinaryClass()) {
+            if (!_actSetup.isUntimed()) {
+                const double scaled = (double)_actSetup.duration * _rateMultiplier;
+                const millis_t maxFinite = (millis_t)-2;
+                activation.duration = scaled >= (double)maxFinite ? maxFinite : (millis_t)scaled;
             }
+        } else {
+            activation.intensity = constrain(_actSetup.intensity * _rateMultiplier, 0.0f, 1.0f);
         }
-
-        if (isActivated() && resolve()) { get()->setNeedsUpdate(); }
     }
+    _actHandle = activation;
+}
+
+void TerraActuatorAttachment::attachObject()
+{
+    TerraSignalAttachment<TerraActuator *, TERRA_ACTUATOR_SIGNAL_SLOTS>::attachObject();
+    applySetup();
+}
+
+void TerraActuatorAttachment::detachObject()
+{
+    _actHandle.unset();
+    TerraSignalAttachment<TerraActuator *, TERRA_ACTUATOR_SIGNAL_SLOTS>::detachObject();
 }
 
 
@@ -258,11 +267,39 @@ TerraSensorAttachment::TerraSensorAttachment(TerraObjInterface *parent, tposi_t 
 }
 
 TerraSensorAttachment::TerraSensorAttachment(const TerraSensorAttachment &attachment)
-    : TerraSignalAttachment<const TerraMeasurement *, TERRA_SENSOR_SIGNAL_SLOTS>(attachment),
-      _measurement(attachment._measurement), _measurementRow(attachment._measurementRow),
-      _convertParam(attachment._convertParam), _needsMeasurement(attachment._needsMeasurement)
+    : TerraSensorAttachment(attachment._parent, attachment._subIndex, attachment._measurementRow)
 {
-    setHandleSlot(*attachment._handleSlot);
+    _measurement = attachment._measurement;
+    _convertParam = attachment._convertParam;
+    _needsMeasurement = attachment._needsMeasurement;
+    MethodSlot<TerraSensorAttachment, const TerraMeasurement *> originalDefault(
+        const_cast<TerraSensorAttachment *>(&attachment), &TerraSensorAttachment::handleMeasurement);
+    if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+        setHandleSlot(*attachment._handleSlot);
+    }
+    initObject(attachment._obj);
+}
+
+TerraSensorAttachment &TerraSensorAttachment::operator=(const TerraSensorAttachment &attachment)
+{
+    if (this != &attachment) {
+        setObject(static_cast<const TerraObjInterface *>(nullptr));
+        setParent(attachment._parent);
+        setParentSubIndex(attachment._subIndex);
+        _measurement = attachment._measurement;
+        _measurementRow = attachment._measurementRow;
+        _convertParam = attachment._convertParam;
+        _needsMeasurement = attachment._needsMeasurement;
+        MethodSlot<TerraSensorAttachment, const TerraMeasurement *> originalDefault(
+            const_cast<TerraSensorAttachment *>(&attachment), &TerraSensorAttachment::handleMeasurement);
+        if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+            setHandleSlot(*attachment._handleSlot);
+        } else {
+            setHandleMethod(&TerraSensorAttachment::handleMeasurement, this);
+        }
+        initObject(attachment._obj);
+    }
+    return *this;
 }
 
 TerraSensorAttachment::~TerraSensorAttachment()
@@ -325,7 +362,8 @@ void TerraSensorAttachment::setMeasurementUnits(Terra_UnitsType units, float con
 void TerraSensorAttachment::handleMeasurement(const TerraMeasurement *measurement)
 {
     if (measurement && measurement->frame) {
-        setMeasurement(getAsSingleMeasurement(measurement, _measurementRow));
+        auto sample = getAsSingleMeasurement(measurement, _measurementRow);
+        if (sample.isSet()) { setMeasurement(sample); }
     }
 }
 

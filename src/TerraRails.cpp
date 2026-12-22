@@ -55,8 +55,9 @@ void TerraRail::update()
 
 bool TerraRail::addLinkage(TerraObject *object)
 {
+    const bool alreadyLinked = hasLinkage(object);
     if (TerraObject::addLinkage(object)) {
-        if (object->isActuatorType()) {
+        if (!alreadyLinked && object->isActuatorType()) {
             TERRA_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), SFP(TStr_Err_OperationFailure));
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<TerraSimpleRail, TerraActuator *>((TerraSimpleRail *)this, &TerraSimpleRail::handleActivation);
@@ -74,7 +75,7 @@ bool TerraRail::addLinkage(TerraObject *object)
 bool TerraRail::removeLinkage(TerraObject *object)
 {
     if (TerraObject::removeLinkage(object)) {
-        if (((TerraObject *)object)->isActuatorType()) {
+        if (!hasLinkage(object) && object->isActuatorType()) {
             TERRA_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), SFP(TStr_Err_OperationFailure));
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<TerraSimpleRail, TerraActuator *>((TerraSimpleRail *)this, &TerraSimpleRail::handleActivation);
@@ -136,14 +137,27 @@ TerraSimpleRail::TerraSimpleRail(const TerraSimpleRailData *dataIn)
 
 bool TerraSimpleRail::canActivate(TerraActuator *actuator)
 {
-    (void)actuator;
-    return _activeCount < _maxActiveAtOnce;
+    const int count = getActiveCount();
+    if (_maxActiveAtOnce <= 0) { return false; }
+    return actuator && actuator->isEnabled() && hasLinkage(actuator)
+        ? count <= _maxActiveAtOnce : count < _maxActiveAtOnce;
 }
 
 float TerraSimpleRail::getCapacity(bool poll)
 {
     (void)poll;
-    return _activeCount / (float)_maxActiveAtOnce;
+    return _maxActiveAtOnce > 0 ? getActiveCount() / (float)_maxActiveAtOnce : 1.0f;
+}
+
+int TerraSimpleRail::getActiveCount()
+{
+    int count = 0;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType() && static_cast<TerraActuator *>(object)->isEnabled()) { ++count; }
+    }
+    return count;
 }
 
 void TerraSimpleRail::setPowerUnits(Terra_UnitsType powerUnits)
@@ -162,13 +176,9 @@ void TerraSimpleRail::saveToData(TerraData *dataOut)
 
 void TerraSimpleRail::handleActivation(TerraActuator *actuator)
 {
-    bool activeCountBefore = _activeCount;
-
-    if (actuator->isEnabled()) {
-        _activeCount++;
-    } else {
-        _activeCount--;
-    }
+    (void)actuator;
+    const int activeCountBefore = _activeCount;
+    _activeCount = getActiveCount();
 
     if (_activeCount < activeCountBefore) {
         #ifdef TERRA_USE_MULTITASKING
@@ -220,15 +230,35 @@ SharedPtr<TerraObjInterface> TerraRegulatedRail::getSharedPtrFor(const TerraObjI
 
 bool TerraRegulatedRail::canActivate(TerraActuator *actuator)
 {
-    if (_limitTrigger.isTriggered()) { return false; }
-    TerraSingleMeasurement powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-    return _powerUsage.getMeasurementValue(true) + powerReq.value < (TERRA_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
+    if (!actuator || _limitTrigger.isTriggered() || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return false; }
+    float power = getCurrentPowerUsage(true);
+    if (!(actuator->isEnabled() && hasLinkage(actuator))) {
+        power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+    }
+    return power < (TERRA_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
 }
 
 float TerraRegulatedRail::getCapacity(bool poll)
 {
-    if (_limitTrigger.isTriggered(poll)) { return 1.0f; }
-    return _powerUsage.getMeasurementValue(poll) / (TERRA_RAILS_FRACTION_SATURATED * _maxPower);
+    if (_limitTrigger.isTriggered(poll) || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return 1.0f; }
+    return getCurrentPowerUsage(poll) / (TERRA_RAILS_FRACTION_SATURATED * _maxPower);
+}
+
+float TerraRegulatedRail::getCurrentPowerUsage(bool poll)
+{
+    if (_powerUsage.isSet()) { return _powerUsage.getMeasurementValue(poll); }
+    float power = 0.0f;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType()) {
+            auto actuator = static_cast<TerraActuator *>(object);
+            if (actuator->isEnabled()) {
+                power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+            }
+        }
+    }
+    return power;
 }
 
 void TerraRegulatedRail::setPowerUnits(Terra_UnitsType powerUnits)
@@ -266,17 +296,11 @@ void TerraRegulatedRail::saveToData(TerraData *dataOut)
 
 void TerraRegulatedRail::handleActivation(TerraActuator *actuator)
 {
-    if (!getPowerUsageSensor(true) && actuator) {
-        auto powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement(true);
-        bool enabled = actuator->isEnabled();
-
-        if (enabled) {
-            powerUsage.value += powerReq.value;
-        } else {
-            powerUsage.value -= powerReq.value;
-        }
-
+    if (!_powerUsage.isSet() && actuator) {
+        const bool enabled = actuator->isEnabled();
+        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement();
+        powerUsage.value = getCurrentPowerUsage(false);
+        powerUsage.units = getPowerUnits();
         getPowerUsageSensorAttachment().setMeasurement(powerUsage);
 
         if (!enabled) {

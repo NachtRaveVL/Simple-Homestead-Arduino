@@ -235,7 +235,9 @@ Terra_ResourceState TerraWaterReservoir::getState(bool poll)
 
 bool TerraWaterReservoir::isFilled(bool poll)
 {
-    return _filledTrigger.isTriggered(poll);
+    if (_filledTrigger.isTriggered(poll)) { return true; }
+    auto volume = _waterVolume.getMeasurement(poll).asUnits(getVolumeUnits());
+    return volume.isSet() && volume.value >= _maxVolume - FLT_EPSILON;
 }
 
 bool TerraWaterReservoir::isHigh(bool poll)
@@ -250,7 +252,9 @@ bool TerraWaterReservoir::isLow(bool poll)
 
 bool TerraWaterReservoir::isEmpty(bool poll)
 {
-    return _emptyTrigger.isTriggered(poll);
+    if (_emptyTrigger.isTriggered(poll)) { return true; }
+    auto volume = _waterVolume.getMeasurement(poll).asUnits(getVolumeUnits());
+    return volume.isSet() && (volume.value < 0.0f || isFPEqual(volume.value, 0.0f));
 }
 
 void TerraWaterReservoir::setVolumeUnits(Terra_UnitsType volumeUnits)

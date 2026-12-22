@@ -429,6 +429,7 @@ bool TerraRelayPumpActuator::getCanEnable()
 
 bool TerraRelayPumpActuator::canPump(float volume, Terra_UnitsType volumeUnits)
 {
+    if (!isfinite(volume) || volume < 0.0f) { return false; }
     auto sourceReservoir = getSourceReservoir();
     if (!sourceReservoir || _contFlowRate.value <= FLT_EPSILON || sourceReservoir->isEmpty(true)) { return false; }
 
@@ -447,11 +448,14 @@ bool TerraRelayPumpActuator::canPump(float volume, Terra_UnitsType volumeUnits)
 
 TerraActivationHandle TerraRelayPumpActuator::pump(float volume, Terra_UnitsType volumeUnits)
 {
+    if (!isfinite(volume) || volume < 0.0f || isFPEqual(volume, 0.0f)) { return TerraActivationHandle(); }
     if (getSourceReservoir() && _contFlowRate.value > FLT_EPSILON) {
         TerraSingleMeasurement requestedVolume(volume, definedUnitsElse(volumeUnits, getVolumeUnits()), 0, 1);
         requestedVolume.toUnits(getVolumeUnits());
         if (!requestedVolume.isSet()) { return TerraActivationHandle(); }
-        return pump((millis_t)((requestedVolume.value / _contFlowRate.value) * secondsToMillis(SECS_PER_MIN)));
+        const double duration = (double)requestedVolume.value / _contFlowRate.value * secondsToMillis(SECS_PER_MIN);
+        if (!isfinite(duration) || duration < 1.0 || duration >= (double)((millis_t)-1)) { return TerraActivationHandle(); }
+        return pump((millis_t)duration);
     }
     return TerraActivationHandle();
 }
@@ -657,6 +661,7 @@ void TerraVariableActuator::_enableActuator(float intensity)
 {
     bool wasEnabled = _enabled;
     intensity = constrain(intensity, 0.0f, 1.0f);
+    if (isFPEqual(intensity, 0.0f)) { _disableActuator(); return; }
 
     if (_outputPin.isValid()) {
         _enabled = true;

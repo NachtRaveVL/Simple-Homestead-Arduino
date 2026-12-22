@@ -59,8 +59,12 @@ struct TerraActivationHandle {
     ~TerraActivationHandle();
 
     TerraActivationHandle &operator=(SharedPtr<TerraActuator> actuatorIn);
-    inline TerraActivationHandle &operator=(const TerraActivation &activationIn) { activation = activationIn; return *this; }
-    inline TerraActivationHandle &operator=(const TerraActivationHandle &handle) { activation = handle.activation; return operator=(handle.actuator); }
+    TerraActivationHandle &operator=(const TerraActivation &activationIn);
+    inline TerraActivationHandle &operator=(const TerraActivationHandle &handle) {
+        if (this == &handle) { return *this; }
+        if (actuator == handle.actuator) { return operator=(handle.activation); }
+        unset(); activation = handle.activation; return operator=(handle.actuator);
+    }
 
     void unset();
     void elapseBy(millis_t delta);
